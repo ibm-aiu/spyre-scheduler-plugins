@@ -30,10 +30,15 @@ func (ap *SpyrePlugin) Filter(
 	// multiplied by the number of nodes: keep it out of the default verbosity,
 	// and log the Pod by reference rather than dumping the whole object.
 	klog.V(4).InfoS("starting filter process", "pod", klog.KObj(pod), "node", nodeInfo.Node().Name)
-	return ap.filter(ctx, pod, nodeInfo.Node().Name)
+	return ap.filter(ctx, pod, nodeInfo.Node().Name, nodeInfo.Node().Labels)
 }
 
-func (ap *SpyrePlugin) filter(ctx context.Context, pod *corev1.Pod, nodeName string) *framework.Status {
+// vfNodeRoleLabelKey marks a node whose Spyre cards are VF-enabled. Only such nodes are managed by
+// card management. It is the same label as the one the operator uses to deploy card management.
+const vfNodeRoleLabelKey = "node-role.kubernetes.io/vf"
+
+func (ap *SpyrePlugin) filter(ctx context.Context, pod *corev1.Pod, nodeName string,
+	nodeLabels map[string]string) *framework.Status {
 
 	klog.V(4).Info("checking number of requested spyre PFs/VFs")
 	m, err := getNumRequestedDevices(pod)
@@ -90,7 +95,7 @@ func (ap *SpyrePlugin) filter(ctx context.Context, pod *corev1.Pod, nodeName str
 
 	isCardMgmtRunner := isCardManagementRunnerPod(pod, spyrepol.Status.Namespace)
 	if !isCardMgmtRunner {
-		if status := userPodAllowedOnNode(pod, nodeName, resourceName, spyrepol); status != nil {
+		if status := userPodAllowedOnNode(pod, nodeName, nodeLabels, resourceName, spyrepol); status != nil {
 			return status
 		}
 	}
@@ -180,7 +185,7 @@ func (ap *SpyrePlugin) nodeStateForFilter(ctx context.Context, pod *corev1.Pod,
 // userPodAllowedOnNode checks what the SpyreClusterPolicy says about a user Pod
 // (not a card management Pod): that the policy is ready, and that the node may
 // give out PFs. It returns the status to reject the node with, or nil.
-func userPodAllowedOnNode(pod *corev1.Pod, nodeName, resourceName string,
+func userPodAllowedOnNode(pod *corev1.Pod, nodeName string, nodeLabels map[string]string, resourceName string,
 	spyrepol *spyrev1alpha1.SpyreClusterPolicy) *framework.Status {
 
 	// health-based filtering
@@ -198,7 +203,7 @@ func userPodAllowedOnNode(pod *corev1.Pod, nodeName, resourceName string,
 	}
 
 	// cardmgmt-based filtering
-	pfAvailable, msg := pfAvailableForUserPod(nodeName, spyrepol)
+	pfAvailable, msg := pfAvailableForUserPod(nodeName, nodeLabels, spyrepol)
 	if !pfAvailable && resourceName == spyreconst.PfResourceName {
 		return framework.NewStatus(
 			framework.UnschedulableAndUnresolvable,
@@ -228,10 +233,17 @@ func selectionFailure(err error, pod *corev1.Pod, nodeName, shortage string) *fr
 
 // pfAvailableForUserPod returns true if user Pod (not a cardmgmt Pod) can use PF devices.
 // Second return value contains information about the true/false decision.
-func pfAvailableForUserPod(nodeName string, spyrepol *spyrev1alpha1.SpyreClusterPolicy) (bool, string) {
+func pfAvailableForUserPod(nodeName string, nodeLabels map[string]string,
+	spyrepol *spyrev1alpha1.SpyreClusterPolicy) (bool, string) {
 
 	if !spyrepol.Spec.CardManagement.Enabled {
 		return true, "cardmgmt is not enabled"
+	}
+
+	// In a mixed cluster (PF and VF nodes co-existing), card management is deployed only to the
+	// VF-enabled nodes. The PFs of the other nodes are not managed, so user Pods can acquire them.
+	if _, isVfNode := nodeLabels[vfNodeRoleLabelKey]; !isVfNode {
+		return true, fmt.Sprintf("cardmgmt does not manage node %s (no %s label)", nodeName, vfNodeRoleLabelKey)
 	}
 
 	spyrefilter := "." // default value of cardmgmt

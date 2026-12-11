@@ -271,7 +271,7 @@ var _ = Describe("Filter Plugin", func() {
 				}}
 			nodeInfo := framework.NewNodeInfo()
 			nodeInfo.SetNode(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node}})
-			status := spyre.ExportFilter(ap, ctx, p, node)
+			status := spyre.ExportFilter(ap, ctx, p, node, nil)
 			Expect(status.IsSuccess()).Should(BeTrue())
 		},
 			Entry("alloc=0, reserve=0, req=1",
@@ -324,7 +324,7 @@ var _ = Describe("Filter Plugin", func() {
 				}}
 			nodeInfo := framework.NewNodeInfo()
 			nodeInfo.SetNode(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node}})
-			status := spyre.ExportFilter(ap, ctx, p, node)
+			status := spyre.ExportFilter(ap, ctx, p, node, nil)
 			if success {
 				Expect(status.IsSuccess()).Should(BeTrue())
 			} else {
@@ -374,6 +374,8 @@ var _ = Describe("Filter Plugin", func() {
 			err := spyreClient.DeleteSpyreClusterPolicy(ctx, spyrepolName, &client.DeleteOptions{})
 			Expect(err).To(BeNil())
 		})
+
+		vfNodeLabels := map[string]string{"node-role.kubernetes.io/vf": ""}
 
 		DescribeTable("device allocation based on cardmgmt and spyrefilter", func(
 			resourceName string, spyrefilter string, expected []bool) {
@@ -441,7 +443,7 @@ var _ = Describe("Filter Plugin", func() {
 				nodeInfo := framework.NewNodeInfo()
 				nodeInfo.SetNode(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node}})
 				// user Pod: varies on spyrefilter
-				status := spyre.ExportFilter(ap, ctx, pUser, node)
+				status := spyre.ExportFilter(ap, ctx, pUser, node, vfNodeLabels)
 				if expected[idx] {
 					Expect(status.IsSuccess()).Should(BeTrue())
 				} else {
@@ -449,7 +451,7 @@ var _ = Describe("Filter Plugin", func() {
 				}
 
 				// cardmgmt Pod: always permissive
-				status = spyre.ExportFilter(ap, ctx, pCardmgmt, node)
+				status = spyre.ExportFilter(ap, ctx, pCardmgmt, node, vfNodeLabels)
 				Expect(status.IsSuccess()).Should(BeTrue())
 			}
 
@@ -463,6 +465,58 @@ var _ = Describe("Filter Plugin", func() {
 			Entry("VF - some nodes are managed", spyreconst.VfResourceName, "worker-1", []bool{true, true, true, true}),
 			Entry("VF - one node is managed", spyreconst.VfResourceName, "abc-worker-1", []bool{true, true, true, true}),
 			Entry("VF - no node is managed", spyreconst.VfResourceName, "", []bool{true, true, true, true}),
+		)
+
+		// Mixed cluster: card management is deployed only to the nodes labeled as VF-enabled,
+		// so the PFs of the other nodes can be acquired by user Pods.
+		DescribeTable("device allocation in a mixed PF/VF cluster", func(
+			resourceName string, nodeLabels map[string]string, expectSuccess bool) {
+
+			ctx = context.Background()
+			spyrefilter := "."
+			pol := &spyrev1alpha1.SpyreClusterPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: spyrepolName},
+				Spec: spyrev1alpha1.SpyreClusterPolicySpec{
+					DevicePlugin: spyrev1alpha1.DevicePluginSpec{Mode: spyrev1alpha1.DevicePluginModeClassic},
+					CardManagement: spyrev1alpha1.CardManagementSpec{
+						Enabled: true,
+						Config:  &spyrev1alpha1.CardManagementConfig{SpyreFilter: &spyrefilter},
+					},
+				},
+			}
+			pol, err := spyreClient.CreateSpyreClusterPolicy(ctx, pol)
+			Expect(err).To(BeNil())
+			pol.Status.Namespace = "spyre-operator"
+			pol.Status.State = spyrev1alpha1.Ready
+			_, err = spyreClient.UpdateSpyreClusterPolicyStatus(ctx, pol, true)
+			Expect(err).To(BeNil())
+
+			oneQuant := resource.MustParse("1")
+			pUser := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:  "c1",
+						Image: "image",
+						Resources: corev1.ResourceRequirements{
+							Limits: map[corev1.ResourceName]resource.Quantity{
+								corev1.ResourceName(spyreconst.ResourcePrefix + "/" + resourceName): oneQuant},
+						},
+					}},
+				},
+			}
+			status := spyre.ExportFilter(ap, ctx, pUser, nodes[0], nodeLabels)
+			Expect(status.IsSuccess()).Should(Equal(expectSuccess))
+		},
+			Entry("PF - VF node is managed by cardmgmt", spyreconst.PfResourceName,
+				map[string]string{"node-role.kubernetes.io/vf": ""}, false),
+			Entry("PF - PF-only node is not managed by cardmgmt", spyreconst.PfResourceName,
+				map[string]string{"node-role.kubernetes.io/worker": ""}, true),
+			Entry("PF - node without labels is not managed by cardmgmt", spyreconst.PfResourceName, nil, true),
+			Entry("VF - VF node", spyreconst.VfResourceName,
+				map[string]string{"node-role.kubernetes.io/vf": ""}, true),
+			Entry("VF - PF-only node", spyreconst.VfResourceName,
+				map[string]string{"node-role.kubernetes.io/worker": ""}, true),
 		)
 	})
 })

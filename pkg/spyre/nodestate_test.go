@@ -121,7 +121,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 		before := apiNodeState()
 
 		mine := buildPod("mine", appNs, spyreconst.PfResourceName, 1)
-		status := spyre.ExportFilter(ap, ctx, mine, nodeName)
+		status := spyre.ExportFilter(ap, ctx, mine, nodeName, nil)
 		Expect(status.IsSuccess()).Should(BeTrue(), status.Message())
 
 		// Filter read from the API but did not write to it.
@@ -144,7 +144,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 		before := apiNodeState()
 
 		mine := buildPod("mine", appNs, spyreconst.PfResourceName, 1)
-		status := spyre.ExportFilter(ap, ctx, mine, nodeName)
+		status := spyre.ExportFilter(ap, ctx, mine, nodeName, nil)
 		Expect(status.Code()).Should(Equal(fwk.UnschedulableAndUnresolvable), status.Message())
 		Expect(status.Message()).Should(Equal("not enough devices remain (spyre_pf): 1 requested"))
 		Expect(apiNodeState().ResourceVersion).Should(Equal(before.ResourceVersion))
@@ -157,7 +157,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 		// scheduling cycle collide with the others.
 		cacheNodeState(nil)
 		before := apiNodeState()
-		status := spyre.ExportFilter(ap, ctx, holder, nodeName)
+		status := spyre.ExportFilter(ap, ctx, holder, nodeName, nil)
 		Expect(status.IsSuccess()).Should(BeTrue(), status.Message())
 		after := apiNodeState()
 		Expect(after.ResourceVersion).Should(Equal(before.ResourceVersion))
@@ -174,7 +174,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 			nodeStateCache = spyre.ExportNewNodeStateCache()
 			ap.ExportSetNodeStateCache(nodeStateCache)
 			cacheNodeState(edit)
-			status := spyre.ExportFilter(ap, ctx, greedy, nodeName)
+			status := spyre.ExportFilter(ap, ctx, greedy, nodeName, nil)
 			Expect(status.Code()).Should(Equal(fwk.UnschedulableAndUnresolvable), status.Message())
 			return status.Message()
 		}
@@ -191,7 +191,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 	It("rejects only the node when the node has no state", func() {
 		// An error status would abort the scheduling of the Pod on every node.
 		cacheNodeState(nil)
-		status := spyre.ExportFilter(ap, ctx, holder, "node-without-state")
+		status := spyre.ExportFilter(ap, ctx, holder, "node-without-state", nil)
 		Expect(status.Code()).Should(Equal(fwk.UnschedulableAndUnresolvable), status.Message())
 	})
 
@@ -204,7 +204,7 @@ var _ = Describe("SpyreNodeState cache", Ordered, func() {
 			_, err = spyreClient.UpdateSpyreClusterPolicyStatus(ctx, pol, true)
 			Expect(err).To(BeNil())
 
-			status := spyre.ExportFilter(ap, ctx, holder, nodeName)
+			status := spyre.ExportFilter(ap, ctx, holder, nodeName, nil)
 			if schedulable {
 				Expect(status.IsSuccess()).Should(BeTrue(), status.Message())
 				return
