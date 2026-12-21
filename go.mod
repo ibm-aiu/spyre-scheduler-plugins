@@ -1,6 +1,6 @@
 module sigs.k8s.io/scheduler-plugins
 
-go 1.26.10
+go 1.27.5
 
 require (
 	github.com/containers/common v0.62.3
